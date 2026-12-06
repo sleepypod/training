@@ -552,7 +552,7 @@ const wearableSeries = {
   ],
   pod: [{ t: 60, podHr: 62, podHrvIndex: 30, ringHr: 60, ringRmssd: 25 }],
   hrv: [{ t: 0, ringRmssd: 25, ringSdnn: 40, podRmssd: 300, podSdnn: 60 }, { t: 300, ringRmssd: 27, ringSdnn: 41, podRmssd: null, podSdnn: null }],
-  watch: { heartRate: [{ startMs: 30000, endMs: 30000, watch: 60, ring: 60 }], hrvSdnn: [], respiratoryRate: [] },
+  watch: { heartRate: [{ startMs: 30000, endMs: 30000, watch: 60, ring: 60 }], hrvSdnn: [{ startMs: 0, endMs: 60000, watch: 99, ring: null, scored: false }], respiratoryRate: [] },
   stages: [[0, 600000, 'deep']],
   bedTemp: [[0, 27.1]],
 };
@@ -571,6 +571,8 @@ test('wearable charts keep gaps, drop empty series and never draw a missing read
   assert.deepEqual(plain(context.testAPI.wearRuns(pod.points, 60).map((run) => run.length)), [1, 1]);
   assert.deepEqual(plain(context.testAPI.wearRuns([[0, 1], [60, 2], [120, 3], [400, 4]], 60).map((run) => run.length)), [3, 1]);
   assert.equal(charts[2].series.find((s) => s.name.startsWith('Watch')).points.length, 0);
+  // A Watch SDNN sample that is not a 5-minute window is not drawn among 5-minute windows.
+  assert.equal(charts[1].series.find((s) => s.name === 'Watch SDNN').points.length, 0);
   assert.match(context.testAPI.wearHover(charts[0], 60), /Ring beats 61\.0 bpm · .*Pod beats no data/);
   assert.equal(context.testAPI.wearableCharts({ minutes: [], pod: [], hrv: [], watch: {}, stages: [] }).length, 0);
 });
@@ -587,4 +589,5 @@ test('wearable night renders the agreement table, one panel per chart and its li
   const bare = element('div');
   context.testAPI.renderWearableNight(bare);
   assert.match(allText(bare), /no series\.json/);
+  assert.match(allText(bare), /One night\./);
 });

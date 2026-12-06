@@ -3457,7 +3457,7 @@ function wearableCharts(s) {
         { name: 'Ring SDNN', color: wearColors.ringAlt, step: 300, points: wearPoints(s.hrv, 'ringSdnn', window5) },
         { name: 'Pod beats RMSSD', color: wearColors.podBeats, step: 300, points: wearPoints(s.hrv, 'podRmssd', window5) },
         { name: 'Pod index (not RMSSD)', color: wearColors.pod, step: 60, points: wearPoints(s.pod, 'podHrvIndex', trailing5) },
-        { name: 'Watch SDNN', color: wearColors.watch, step: 300, dots: true, points: wearPoints(s.watch?.hrvSdnn, 'watch', mid) },
+        { name: 'Watch SDNN', color: wearColors.watch, step: 300, dots: true, points: wearPoints((s.watch?.hrvSdnn || []).filter((row) => row.scored !== false), 'watch', mid) },
       ],
     },
     {
@@ -3528,6 +3528,19 @@ function wearHover(chart, t, step = 60) {
       .join('')
   );
 }
+function wearableLimits(r) {
+  const notes = panel('Rules and limits', 'wearable'),
+    rules = r.rules || {},
+    list = n('ul');
+  for (const line of [
+    rules.nnBoundsMs && `Beat intervals outside ${rules.nnBoundsMs[0]}–${rules.nnBoundsMs[1]} ms, and those the device flagged, are left out on both devices.`,
+    rules.minRateCoverage != null && `A heart-rate window counts when valid intervals cover at least ${pct(rules.minRateCoverage)} of it; an HRV window at least ${pct(rules.minHrvCoverage)}.`,
+    ...(r.limitations || []),
+  ])
+    if (line) list.append(n('li', line));
+  notes.append(list);
+  return notes;
+}
 function renderWearableNight(host) {
   const r = doc.taskReport,
     s = doc.series,
@@ -3566,7 +3579,7 @@ function renderWearableNight(host) {
   for (const note of [r.hrv?.note, r.movement?.note]) if (note) tablePanel.append(n('p', note, 'footnote'));
   host.append(tablePanel);
   if (!s?.minutes?.length) {
-    host.append(empty('This run has no series.json, so there is nothing to draw.'));
+    host.append(empty('This run has no series.json, so there is nothing to draw.'), wearableLimits(r));
     return;
   }
   const t0 = r.startS,
@@ -3636,8 +3649,8 @@ function renderWearableNight(host) {
           svgEl('line', { x1: left, x2: width - right, y1: base, y2: base, stroke: '#25271f', 'stroke-width': 0.6 }),
         );
         for (const [at, value] of series.points) {
-          const h = Math.min(value / top, 1) * (lane - 12);
-          if (h <= 0) continue;
+          // A recorded zero keeps a hairline, so it reads as still and not as a missing minute.
+          const h = Math.max(Math.min(value / top, 1) * (lane - 12), 1);
           svg.append(
             svgEl('rect', {
               x: x(at - 30),
@@ -3656,7 +3669,7 @@ function renderWearableNight(host) {
       }
       hours(svg, shown.length * lane + 28);
       scroll.append(svg);
-      p.append(scroll, n('p', 'Each lane is scaled to that device’s own 99th percentile; heights are not comparable between lanes. A blank minute means no reading, not stillness.', 'footnote'));
+      p.append(scroll, n('p', 'Each lane is scaled to that device’s own 99th percentile; heights are not comparable between lanes. A hairline is a still minute; a blank one has no reading.', 'footnote'));
       host.append(p);
       continue;
     }
@@ -3713,17 +3726,7 @@ function renderWearableNight(host) {
       p.append(n('p', `Values above ${range[1].toFixed(chart.digits)} ${chart.unit} are drawn at the top edge; hover for the reading.`, 'footnote'));
     host.append(p);
   }
-  const notes = panel('Rules and limits', 'wearable'),
-    rules = r.rules || {},
-    list = n('ul');
-  for (const line of [
-    rules.nnBoundsMs && `Beat intervals outside ${rules.nnBoundsMs[0]}–${rules.nnBoundsMs[1]} ms, and those the device flagged, are left out on both devices.`,
-    rules.minRateCoverage != null && `A heart-rate window counts when valid intervals cover at least ${pct(rules.minRateCoverage)} of it; an HRV window at least ${pct(rules.minHrvCoverage)}.`,
-    ...(r.limitations || []),
-  ])
-    if (line) list.append(n('li', line));
-  notes.append(list);
-  host.append(notes);
+  host.append(wearableLimits(r));
 }
 function renderTaskSwitch() {
   document.querySelectorAll('[data-task]').forEach((b) => {

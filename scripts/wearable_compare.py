@@ -9,7 +9,7 @@ Rules below were fixed before any result was seen. Descriptive, one participant.
 """
 import argparse
 from bisect import bisect_left
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import math
@@ -39,18 +39,19 @@ MIN_HRV_COVERAGE = .5
 POD_HR_WINDOW_S = 30
 # A point Watch heart-rate sample is compared with the wearable's rate over this many seconds around it.
 POINT_WINDOW_S = 60
+# A beat timed further after the one before it than its own interval plus this is not its neighbour: rows are missing between them.
+CHAIN_SLACK_MS = 2000
 LAGS_MINUTES = (-2, -1, 0, 1, 2)
-STAGES = ('wake', 'light', 'deep', 'rem')
 
 
 def wearable_intervals(beats):
-    """(endMs, rrMs, linked) for plausible beats; linked when the beat before it in the stream was plausible too."""
-    out, previous = [], False
+    """(endMs, rrMs, linked) for plausible beats; linked when the beat before it in the stream was plausible and adjacent."""
+    out, previous, last = [], False, None
     for t, rr, artifact in zip(beats['tMs'], beats['rrMs'], beats['artifact']):
         ok = artifact is None and NN_BOUNDS_MS[0] <= rr <= NN_BOUNDS_MS[1]
         if ok:
-            out.append((t, rr, previous))
-        previous = ok
+            out.append((t, rr, previous and t - last <= rr + CHAIN_SLACK_MS))
+        previous, last = ok, t
     return out
 
 
@@ -155,9 +156,10 @@ def angle(x, y, z):
 
 def compare(capture, db, side, zone, watch_vitals=None, watch_stages=None, watch_motion=None):
     capture = wc.parse(capture)
-    night = wc.night_key(capture, zone)
-    if holdout.locked(night):
-        raise ValueError(f'{night} is a locked holdout night; no comparison may read it')
+    # The night's name decides the holdout, so the zone must be the capture's own.
+    if capture.get('timeZone') not in (None, zone) or datetime.fromtimestamp(
+            capture['recordedFromMs'] / 1000, cc.zone(zone)).utcoffset().total_seconds() != capture['utcOffsetSeconds']:
+        raise ValueError('Time zone disagrees with the capture')
     streams = capture['streams']
     if 'beats' not in streams:
         raise ValueError('Capture has no beats to compare')
@@ -171,6 +173,10 @@ def compare(capture, db, side, zone, watch_vitals=None, watch_stages=None, watch
     if not record:
         raise ValueError('No pod sleep record on this side overlaps the capture')
     start, end = max(record[1], math.ceil(ring.ends[0] / 1000)), min(record[2], ring.ends[-1] // 1000)
+    # Noon-to-noon local night of the compared sleep, not of the capture's first row: a ring also records by day.
+    night = (datetime.fromtimestamp(start, cc.zone(zone)) - timedelta(hours=12)).date().isoformat()
+    if holdout.locked(night):
+        raise ValueError(f'{night} is a locked holdout night; no comparison may read it')
     vitals = db.execute('select timestamp, heart_rate, hrv, breathing_rate from vitals where side=? and timestamp>=? and timestamp<=? order by timestamp',
                         (side, start, end)).fetchall()
     pod = Intervals(pod_intervals([(t, json.loads(beats)) for t, beats in db.execute(
@@ -185,20 +191,21 @@ def compare(capture, db, side, zone, watch_vitals=None, watch_stages=None, watch
     orient_t = orientation and [t - orientation['windowSeconds'] * 500 for t in orientation['endMs']]
     orient_angle = orientation and [angle(*v) for v in zip(orientation['xG'], orientation['yG'], orientation['zG'])]
     temperature = streams.get('temperature')
-    labels = sorted((r for doc in watch_motion or [] for r in doc['labels']), key=lambda r: r['startMs'])
+    labels = sorted((r for doc in watch_motion or [] for r in doc['labels'] if start * 1000 <= r['startMs'] < end * 1000),
+                    key=lambda r: r['startMs'])
     label_t = [r['startMs'] for r in labels]
+    label_moving, label_angle = [r['movingFraction'] for r in labels], [r.get('angleDeg') for r in labels]
 
     # One row per Unix minute inside both the sleep record and the capture's beats.
     minutes = []
-    for t in range(start - start % 60 + 60, end - end % 60, 60):
+    for t in range(-(-start // 60) * 60, end - 59, 60):
         a, b = t * 1000, (t + 60) * 1000
         minutes.append({
             't': t, 'ringHr': ring.rate(a, b), 'podBeatHr': pod.rate(a, b),
             'ringActivity': window_mean(move_t, movement['activity'], a, b) if movement else None,
             'ringAngle': window_mean(orient_t, orient_angle, a, b) if orientation else None,
             'ringTemp': float(np.median(temperature['tempC'][bisect_left(temperature['tMs'], a):bisect_left(temperature['tMs'], b)] or [np.nan])) if temperature else None,
-            'watchMoving': window_mean(label_t, [r['movingFraction'] for r in labels], a, b),
-            'watchAngle': window_mean(label_t, [r.get('angleDeg') for r in labels], a, b)})
+            'watchMoving': window_mean(label_t, label_moving, a, b), 'watchAngle': window_mean(label_t, label_angle, a, b)})
     for row in minutes:
         if row['ringTemp'] is not None and not math.isfinite(row['ringTemp']):
             row['ringTemp'] = None
@@ -217,7 +224,7 @@ def compare(capture, db, side, zone, watch_vitals=None, watch_stages=None, watch
         pod_rows.append({'t': t, 'podHr': hr, 'podHrvIndex': index, 'podBr': br,
                          'ringHr': ring.rate((t - POD_HR_WINDOW_S) * 1000, t * 1000), 'ringRmssd': window and window['rmssd']})
     hrv = []
-    for t in range(start - start % HRV_WINDOW_S + HRV_WINDOW_S, end - HRV_WINDOW_S + 1, HRV_WINDOW_S):
+    for t in range(-(-start // HRV_WINDOW_S) * HRV_WINDOW_S, end - HRV_WINDOW_S + 1, HRV_WINDOW_S):
         a, b = ring.hrv(t * 1000, (t + HRV_WINDOW_S) * 1000), pod.hrv(t * 1000, (t + HRV_WINDOW_S) * 1000)
         hrv.append({'t': t, 'ringRmssd': a and a['rmssd'], 'ringSdnn': a and a['sdnn'], 'ringCoverage': a and a['coverage'],
                     'podRmssd': b and b['rmssd'], 'podSdnn': b and b['sdnn'], 'podCoverage': b and b['coverage']})
@@ -275,7 +282,7 @@ def compare(capture, db, side, zone, watch_vitals=None, watch_stages=None, watch
                            'ringAfterWatch': lag_check(minutes, 'watchMoving', 'ringActivity')},
             'note': 'Rank agreement per minute only: the three devices measure movement in unrelated units.'},
         'rules': {'nnBoundsMs': NN_BOUNDS_MS, 'hrvWindowSeconds': HRV_WINDOW_S, 'minRateCoverage': MIN_RATE_COVERAGE,
-                  'minHrvCoverage': MIN_HRV_COVERAGE, 'podHrWindowSeconds': POD_HR_WINDOW_S, 'pointWindowSeconds': POINT_WINDOW_S,
+                  'minHrvCoverage': MIN_HRV_COVERAGE, 'chainSlackMs': CHAIN_SLACK_MS, 'podHrWindowSeconds': POD_HR_WINDOW_S, 'pointWindowSeconds': POINT_WINDOW_S,
                   'holdout': holdout.RULE},
         'limitations': [
             'One night, one participant. Agreement between consumer devices, not accuracy against ECG or polysomnography.',
@@ -323,11 +330,15 @@ def main(argv=None):
         raise ValueError('Output already exists')
     load = lambda path: json.loads(cc.data_path(path).read_text()) if path else None
     capture_path = cc.data_path(args.capture)
+    snapshot_sha256 = file_sha256(args.snapshot)
     with sqlite3.connect(f'file:{args.snapshot.resolve()}?mode=ro', uri=True) as db:
         report, series = compare(json.loads(capture_path.read_text()), db, args.side, args.timezone,
                                  load(args.watch_vitals), load(args.watch_stages), load(args.watch_motion))
+    # An archive pull rewrites the database; a report must name the bytes it read.
+    if file_sha256(args.snapshot) != snapshot_sha256:
+        raise ValueError('The snapshot changed during the comparison; copy it and rerun')
     report['protocol'] = {'scriptSha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-                          'captureSha256': file_sha256(capture_path), 'snapshotSha256': file_sha256(args.snapshot),
+                          'captureSha256': file_sha256(capture_path), 'snapshotSha256': snapshot_sha256,
                           **{key: file_sha256(cc.data_path(path)) for key, path in [
                               ('watchVitalsSha256', args.watch_vitals), ('watchStagesSha256', args.watch_stages),
                               ('watchMotionSha256', args.watch_motion)] if path}}

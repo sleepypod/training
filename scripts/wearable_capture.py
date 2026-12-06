@@ -8,11 +8,10 @@ averaged, repaired or dropped here except rows the device could not date reliabl
 import argparse
 from contextlib import contextmanager
 import csv
-from datetime import datetime, timedelta
+from datetime import datetime
 import hashlib
 import io
 import json
-import math
 from pathlib import Path
 import zipfile
 
@@ -91,11 +90,6 @@ def parse(doc):
     return doc
 
 
-def night_key(doc, zone):
-    # Noon-to-noon local night, as for Watch motion.
-    return (datetime.fromtimestamp(doc['recordedFromMs'] / 1000, cc.zone(zone)) - timedelta(hours=12)).date().isoformat()
-
-
 @contextmanager
 def oura_file(path, name):
     """One CSV of an Oura research export, read from the ZIP or folder without extracting anything."""
@@ -154,7 +148,9 @@ def from_oura(path, time_zone=None):
         streams['orientation'] = {'windowSeconds': 30, 'timeIs': 'window end (assumed)', 'endMs': [r['ms'] for r in motion],
                                   # About 1/1000 g per count, by the export's README.
                                   **{key: [float(r[column]) / 1000 for r in motion] for key, column in [('xG', 'avg_x'), ('yG', 'avg_y'), ('zG', 'avg_z')]},
-                                  'movingSeconds': [optional(r['motion_seconds']) for r in motion]}
+                                  **{key: [optional(r[column]) for r in motion] for key, column in [
+                                      ('movingSeconds', 'motion_seconds'), ('lowIntensity', 'low_intensity'),
+                                      ('highIntensity', 'high_intensity'), ('orientationCode', 'orientation')]}}
     if temperature:
         streams['temperature'] = {'tMs': [r['ms'] for r in temperature], 'sensor': [int(r['sample_in_packet']) for r in temperature],
                                   'tempC': [float(r['temp_c']) for r in temperature]}

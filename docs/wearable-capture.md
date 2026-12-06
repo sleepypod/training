@@ -28,8 +28,8 @@ never zero.
   "version": "wearable-capture-v1",
   "device": { "kind": "ring", "vendor": "Oura", "hardware": null, "firmware": "1.5.1" },
   "source": { "format": "oura-research-export", "formatVersion": 1 },
-  "recordedFromMs": 1796534149800,
-  "recordedToMs": 1796591862600,
+  "recordedFromMs": 1767333600000,
+  "recordedToMs": 1767362400000,
   "utcOffsetSeconds": -28800,
   "timeZone": "America/Los_Angeles",
   "clock": { "source": "phone synchronisation", "uncertaintyMs": 1000 },
@@ -73,13 +73,15 @@ uv run --locked python scripts/wearable_compare.py data/wearable/night.json \
 `wearable_capture.py` reads an Oura research export (format version 1) from the ZIP
 without extracting it. `wearable_compare.py` writes `report.json` (aggregates) and a
 private `series.json`, and the run appears under **Wearable** in the training workspace
-with every device on one time axis. It refuses a locked holdout night.
+with every device on one time axis. It refuses a locked holdout night, named from the compared sleep in the capture's own
+time zone, and a snapshot that changes while it is read.
 
 Rules, fixed before any result was seen:
 
 - A beat interval counts when the device did not flag it and it lies in 300–2000 ms,
   on the wearable and the pod alike. A flagged or missing beat breaks the chain: no
-  successive difference spans it.
+  successive difference spans it. So does a beat timed more than its own interval
+  plus 2 s after the one before, which means rows are missing between them.
 - Heart rate over a window is beats per minute from the intervals lying wholly inside
   it, when they cover at least half of it. The pod's window rate is compared with the
   wearable over the 30 s before the pod's timestamp.

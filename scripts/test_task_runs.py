@@ -65,6 +65,9 @@ class CatalogKindTests(unittest.TestCase):
             night = write_run(Path(d) / 'n', {'kind': 'snore-night'})
             self.assertIn('balanced accuracy —', task_entry('k', move, 'movement', 1)['summary'])
             self.assertEqual(task_entry('k', night, 'snore-night', 1)['summary'], 'Night · coverage —')
+            ring = write_run(Path(d) / 'w', {'kind': 'wearable-night', 'night': '2026-12-05', 'device': {'vendor': 'Oura', 'kind': 'ring'}})
+            entry = task_entry('k', ring, 'wearable-night', 1)
+            self.assertEqual((entry['task'], entry['summary']), ('wearable', 'Oura ring · 2026-12-05'))
             self.assertEqual(task_entry('k', night, 'snore-night', 1)['startedAt'], (night / 'report.json').stat().st_mtime)
 
     def test_register_output_only_inside_local_data_and_never_raises(self):

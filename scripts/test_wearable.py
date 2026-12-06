@@ -57,6 +57,7 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(doc['streams']['beats']['tMs'][0], (T0 + 1) * 1000)
         self.assertEqual(doc['streams']['movement']['activity'], [.005, .05])
         self.assertEqual(doc['streams']['orientation']['zG'], [1.0])
+        self.assertEqual([doc['streams']['orientation'][k] for k in ('lowIntensity', 'highIntensity', 'orientationCode')], [[1.0], [None], [3.0]])
         self.assertEqual((doc['recordedFromMs'], doc['recordedToMs']), ((T0 + 1) * 1000, (T0 + 60) * 1000))
         self.assertEqual(doc['utcOffsetSeconds'], -28800)
 
@@ -99,6 +100,10 @@ class IntervalTests(unittest.TestCase):
         beats = {'tMs': [1000, 2000, 3000, 5000, 6000, 7000], 'rrMs': [1000, 1000, 1000, 2000.5, 1000, 1000],
                  'artifact': [None, None, 'jump', None, None, None]}
         self.assertEqual(cmp.wearable_intervals(beats), [(1000, 1000, False), (2000, 1000, True), (6000, 1000, False), (7000, 1000, True)])
+
+    def test_missing_rows_between_plausible_beats_break_the_chain(self):
+        beats = {'tMs': [1000, 2000, 60000, 61000], 'rrMs': [1000, 1000, 1000, 1000], 'artifact': [None] * 4}
+        self.assertEqual([r[2] for r in cmp.wearable_intervals(beats)], [False, True, False, True])
 
     def test_pod_beats_break_on_null_on_a_missing_minute_and_carry_across_minutes(self):
         rows = [(60, [None, 58000, 59000]), (120, [0, 1000, None, 3000, 4000]), (240, [0, 1000])]
@@ -198,6 +203,21 @@ class CompareTests(unittest.TestCase):
         locked['recordedFromMs'], locked['recordedToMs'] = locked['streams']['beats']['tMs'][0], locked['streams']['beats']['tMs'][-1]
         with self.assertRaisesRegex(ValueError, 'locked holdout'):
             cmp.compare(locked, pod_db(T0 - 86400, 1800), 'left', 'America/Los_Angeles')
+        # Another zone would rename the night and unlock it.
+        with self.assertRaisesRegex(ValueError, 'Time zone'):
+            cmp.compare(locked, pod_db(T0 - 86400, 1800), 'left', 'UTC')
+
+    def test_the_night_is_named_from_the_compared_sleep_not_the_first_row(self):
+        # The ring was already recording the morning before, on the locked night 2026-12-04; the sleep itself is 2026-12-05.
+        capture = self.capture()
+        capture['streams']['temperature'] = {'tMs': [(T0 - 60000) * 1000], 'sensor': [0], 'tempC': [33.0]}
+        capture['recordedFromMs'] = (T0 - 60000) * 1000
+        self.assertEqual(cmp.compare(capture, pod_db(T0, 1800), 'left', 'America/Los_Angeles')[0]['night'], '2026-12-05')
+
+    def test_windows_starting_on_the_grid_are_kept(self):
+        _, series = cmp.compare(self.capture(), pod_db(T0 + 300, 900), 'left', 'America/Los_Angeles')
+        self.assertEqual([r['t'] for r in series['hrv']], [T0 + 300, T0 + 600, T0 + 900])
+        self.assertEqual(series['minutes'][0]['t'], T0 + 300)
 
     def test_missing_pod_beats_leave_gaps_not_zeros(self):
         db = pod_db(T0, 1800)

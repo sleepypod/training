@@ -17,7 +17,7 @@ It is a [reference device](reference-devices.md) input. It never becomes a [stag
 
 Fixed before the first result was seen:
 
-- A beat interval counts when unflagged and within 300–2000 ms, on both devices. A flagged or missing beat breaks the chain of successive differences.
+- A beat interval counts when unflagged and within 300–2000 ms, on both devices. A flagged or missing beat, or a gap in the rows, breaks the chain of successive differences.
 - Heart rate and HRV come from each device's own intervals with one rule, over the same seconds. HRV uses 5-minute windows with at least half the window covered: RMSSD over adjacent normal intervals, SDNN over all of them (Task Force 1996).
 - SDNN is compared only between windows of the same length, because it grows with recording length (Task Force 1996).
 - The pod's stored HRV is a window index, not RMSSD, and is reported apart from the like-for-like comparisons.

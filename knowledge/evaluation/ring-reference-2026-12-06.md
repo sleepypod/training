@@ -19,7 +19,7 @@ One development night (night group 2026-12-05, left side, 7.7 hours) with an Our
 | Pod beats − ring, per minute | 182 | −0.1 bpm | 1.3 bpm | 0.80 |
 | Watch − ring | 136 | −0.1 bpm | 0.8 bpm | 0.93 |
 
-No device is biased against another. The ring's valid beats covered 98% of the night.
+Mean differences were near zero on this night's pairs; one night does not establish that the devices are unbiased. The ring's valid beats covered 98% of the night.
 
 ## Heart-rate variability, 5-minute windows
 
