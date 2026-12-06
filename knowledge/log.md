@@ -1,5 +1,10 @@
 # Knowledge update log
 
+## 2026-12-06
+
+- **Creation**: Documented the [wearable capture contract](data/wearable-capture-v1.md) `wearable-capture-v1` for a ring's raw beats, movement windows and temperature, with comparison rules checked against the cited papers. Reference only; no stage labels.
+- **Creation**: Captured the [first ring reference night](evaluation/ring-reference-2026-12-06.md): pod heart rate agrees with the ring, RMSSD from pod beats does not. One night. No model activation.
+
 ## 2026-11-16
 
 - **Creation**: Captured [E2, replayed vs live vitals](evaluation/e2-replayed-vitals-2026-11-16.md): a tie on staging, better breathing agreement. No model export or activation.

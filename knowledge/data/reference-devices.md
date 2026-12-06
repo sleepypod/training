@@ -15,4 +15,6 @@ Devices differ in which metrics they report, how they define them and how often,
 
 Pod HRV is a 5-minute variability index, not RMSSD or SDNN. Comparing it with either shows trend only, not accuracy.
 
+A ring's raw night arrives as a [wearable capture](wearable-capture-v1.md): every beat, so RMSSD and SDNN can be computed over any window and compared like for like.
+
 Apple Health exports do not record which hardware scored a sleep stage, so stage labels cannot yet be separated by device.

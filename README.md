@@ -176,7 +176,7 @@ and exports `model/set.json`. It is not a workspace action, and `final.json`, wh
 scores live, is never read or served; the view shows only how many holdout reads there
 have been.
 
-A **Sleep / Movement / Snore** switch at the top of the sidebar picks the kind of
+A **Sleep / Movement / Snore / Search / Wearable** switch at the top of the sidebar picks the kind of
 research run; the run list shows only that kind. Movement runs (`scripts/movement.py
 train`) and snore runs (`scripts/piezo_bandwidth.py analyze` and `night`) register
 themselves when their output is under `data/`.
@@ -715,6 +715,27 @@ directory indexes, and `knowledge/log.md` when changing concepts. Add `verified`
 only after a real review, naming the reviewer and scope.
 
 Aggregate evidence still describes personal data. Review it before public release.
+
+## Compare a ring or band night
+
+A wearable's raw night (every beat, 30 s movement, skin temperature) is a reference for
+the pod's heart rate and HRV. It is never a stage-model feature and carries no stage
+labels. The file format, rules and cited papers are in
+[docs/wearable-capture.md](docs/wearable-capture.md).
+
+```sh
+uv run --locked python scripts/wearable_capture.py data/imports/oura/export.zip \
+  --timezone America/Los_Angeles --out data/wearable/night.json
+uv run --locked python scripts/wearable_compare.py data/wearable/night.json \
+  --snapshot data/archive/<podId>/biometrics.db --side left --timezone America/Los_Angeles \
+  --watch-vitals data/watch-vitals.json --watch-stages data/watch.json \
+  --watch-motion data/watch/labels.json --out data/runs/wearable-night
+```
+
+The first command converts an Oura research export to `wearable-capture-v1`. The second
+writes `report.json` and a private `series.json`; the night then appears under
+**Wearable** in the training workspace, with ring, pod and Watch on one time axis.
+Locked holdout nights are refused.
 
 ## Import Watch movement
 

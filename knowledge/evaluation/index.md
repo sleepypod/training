@@ -1,5 +1,6 @@
 # Evaluation
 
+- [Ring reference, first night: 2026-12-06](ring-reference-2026-12-06.md) — On one night, pod heart rate matched a ring's beats within about 1.5 bpm, but the pod kept beats for only 38% of the night and RMSSD from them ran 48 ms above the ring's.
 - [Replayed vs live vitals for staging (E2): 2026-11-16](e2-replayed-vitals-2026-11-16.md) — One pinned engine and profile ties the mixed-version live rows (macro F1 0.524 both, +0.000 [−0.036, +0.037]); replayed breathing is closer to the Watch (MAE 1.11 vs 1.80).
 - [Locked holdout](locked-holdout.md) — From the night of 2026-11-14, every fourth night group is locked: only a deployed model's trial and one final read of a finished candidate may score it, and every read is logged.
 - [Cross-fitted fusion rerun: 2026-11-15](fusion-cross-fitted-2026-11-15.md) — With the movement-teacher leak removed, podContext ties the live pod model on 9 unseen nights (0.545 vs 0.533 macro F1); wake-first is best (+0.030, exploratory); movement-model features add nothing.

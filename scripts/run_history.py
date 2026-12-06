@@ -27,7 +27,8 @@ def read_json(path, default=None):
 
 
 # Research runs that are not sleep-stage training write report.json with one of these kinds.
-TASK_KINDS = {'movement': 'movement', 'snore-session': 'snore', 'snore-night': 'snore', 'snore-labels': 'snore', 'search': 'search'}
+TASK_KINDS = {'movement': 'movement', 'snore-session': 'snore', 'snore-night': 'snore', 'snore-labels': 'snore', 'search': 'search',
+              'wearable-night': 'wearable'}
 
 
 def run_kind(path):
@@ -71,7 +72,7 @@ class Catalog:
     def register(self, path):
         path = Path(path).resolve(strict=True)
         if run_kind(path) is None:
-            raise ValueError('Not a training run: progress.json, model/report.json, a movement/snore report.json or a web-job command.json is required')
+            raise ValueError('Not a training run: progress.json, model/report.json, a movement, snore, search or wearable report.json or a web-job command.json is required')
         key = uuid.uuid5(uuid.NAMESPACE_URL, path.as_uri()).hex
         with self.connect() as db:
             db.execute('INSERT OR IGNORE INTO runs VALUES (?, ?, ?)', (key, str(path), time.time()))
@@ -156,6 +157,9 @@ def task_entry(key, root, kind, added):
     elif kind == 'search':
         # Development scores only; locked-holdout scores stay in final.json, out of every view.
         summary = f"Search · {report.get('candidates', '—')} candidates · {report.get('status', '—')}"
+    elif kind == 'wearable-night':
+        device = report.get('device', {})
+        summary = ' '.join(filter(None, [device.get('vendor'), device.get('kind'), '·', report.get('night')]))
     else:
         coverage = report.get('coverage')
         summary = 'Night · ' + (f'{coverage:.0%} coverage' if coverage is not None else 'coverage —')
