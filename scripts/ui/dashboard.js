@@ -95,8 +95,16 @@ const glossary = {
     'A search scores every combination of vitals profile, movement model and stage model in a spec on one fixed protocol: walk-forward on development nights, paired per-night differences with a night-bootstrap 95% interval and a sign test. Only the primary comparison was named before the run; the winner and every other comparison are exploratory, because the best of many candidates looks better than it is. Locked holdout nights are never scored here: a search reads them once, from the terminal (search.py final), and those scores stay in that run’s final.json, which this workspace never opens.',
   ],
   tasks: [
-    'Sleep · Movement · Snore · Search',
-    'The workspace holds four kinds of research run. Sleep runs train and evaluate sleep-stage models. Movement runs compare a movement classifier with the pod’s own movement score. Snore runs record the piezo bandwidth gate and overnight snore-band energy. Search runs compare model-graph candidates. Each kind keeps its own views; switching task filters the run list. Archive is not a run: it lists the nights copied off the pod.',
+    'Sleep · Movement · Snore · Search · Wearable',
+    'The workspace holds five kinds of research run. Sleep runs train and evaluate sleep-stage models. Movement runs compare a movement classifier with the pod’s own movement score. Snore runs record the piezo bandwidth gate and overnight snore-band energy. Search runs compare model-graph candidates. Wearable runs lay one night from a ring or band beside the pod and the Watch. Each kind keeps its own views; switching task filters the run list. Archive is not a run: it lists the nights copied off the pod.',
+  ],
+  wearable: [
+    'Wearable reference night',
+    'A ring or band records its own heartbeats, movement and skin temperature. This view lays one such night beside what the pod stored and what the Watch reported, over the same seconds. Every device here is an estimate: agreement between two of them is not accuracy, and none is an ECG. Heart rate and HRV are computed from each device’s beat intervals with one rule for both. Bias is always the first device minus the second. Nothing in this view is a stage-model input or a stage label.',
+  ],
+  wearableHrv: [
+    'HRV between devices',
+    'RMSSD is the root mean square of differences between neighbouring normal beat intervals; SDNN is their standard deviation. Both are taken over 5-minute windows, the standard short-term length, and SDNN from windows of different lengths is not comparable. The ring and the Watch time the pulse at the finger and wrist, the pod the body’s recoil on the mattress, so some difference is expected. The pod index is a window statistic of autocorrelation intervals and is not RMSSD, whatever its size.',
   ],
   cueLabels: [
     'Cue labels',
@@ -556,7 +564,7 @@ async function poll() {
     if (!runId && runs.length && task !== 'archive') {
       const hash = new URLSearchParams(location.hash.slice(1)),
         wanted = hash.get('run') || embedded.initialRun,
-        asked = ['sleep', 'movement', 'snore', 'search'].includes(
+        asked = ['sleep', 'movement', 'snore', 'search', 'wearable'].includes(
           hash.get('task'),
         );
       if (asked) task = hash.get('task');
@@ -2513,12 +2521,14 @@ const taskOf = {
     'snore-night': 'snore',
     'snore-labels': 'snore',
     search: 'search',
+    'wearable-night': 'wearable',
   },
   taskTitle = {
     sleep: 'SLEEP STAGE EXPERIMENT',
     movement: 'MOVEMENT EXPERIMENT',
     snore: 'SNORE RESEARCH',
     search: 'MODEL SEARCH',
+    wearable: 'WEARABLE REFERENCE',
     archive: 'POD ARCHIVE',
   },
   moveClasses = ['still', 'arm', 'leg', 'turn', 'sit', 'light', 'vigorous'],
@@ -2640,7 +2650,9 @@ function renderTaskHeader() {
     meta =
       kind === 'search'
         ? searchMeta(r)
-        : kind === 'movement'
+        : kind === 'wearable-night'
+          ? wearableMeta(r)
+          : kind === 'movement'
           ? [
               `${r.windows ?? '—'} windows`,
               `${(r.sessions || []).length} session${(r.sessions || []).length === 1 ? '' : 's'}`,
@@ -2674,6 +2686,7 @@ function renderTask() {
   if (doc.kind === 'movement') renderMovement(host);
   else if (doc.kind === 'search') renderSearch(host);
   else if (doc.kind === 'snore-session') renderSnoreSession(host);
+  else if (doc.kind === 'wearable-night') renderWearableNight(host);
   else renderSnoreNight(host);
 }
 function rate(v) {
@@ -3361,6 +3374,360 @@ function renderSnoreNight(host) {
   hours.append(hw);
   host.append(hours);
 }
+// ---- Wearable reference night: a ring or band beside the pod and the Watch ----
+const wearColors = {
+    ring: '#c3e25a',
+    ringAlt: '#7f9a2e',
+    pod: '#6bc1e7',
+    podBeats: '#bc9ad9',
+    watch: '#d9b978',
+    bed: '#8a8b80',
+  },
+  wearStages = { wake: 0, light: 1, deep: 2, rem: 3 },
+  wearComparisons = [
+    ['Heart rate', 'heartRate', 'podWindowVsRing', 'Pod window − ring', 'bpm'],
+    ['Heart rate', 'heartRate', 'podBeatsVsRing', 'Pod beats − ring', 'bpm'],
+    ['Heart rate', 'heartRate', 'watchVsRing', 'Watch − ring', 'bpm'],
+    ['RMSSD', 'hrv', 'podBeatsRmssdVsRing', 'Pod beats − ring', 'ms'],
+    ['SDNN', 'hrv', 'podBeatsSdnnVsRing', 'Pod beats − ring', 'ms'],
+    ['SDNN', 'hrv', 'watchSdnnVsRing', 'Watch − ring', 'ms'],
+    ['Pod index vs RMSSD', 'hrv', 'podIndexVsRingRmssd', 'Pod index − ring', 'ms'],
+    ['Movement', 'movement', 'podVsRing', 'Pod ~ ring', null],
+    ['Movement', 'movement', 'watchVsRing', 'Watch ~ ring', null],
+    ['Movement', 'movement', 'podVsWatch', 'Pod ~ Watch', null],
+  ];
+function wearableMeta(r) {
+  const d = r.device || {};
+  return [
+    [d.vendor, d.kind].filter(Boolean).join(' ') || 'Wearable',
+    r.night && 'night of ' + r.night,
+    r.side && r.side + ' side',
+    r.coverage?.hours != null ? r.coverage.hours.toFixed(1) + ' h' : null,
+  ];
+}
+// One table row per comparison; a comparison without enough pairs shows dashes, never zeros.
+function wearableRows(r) {
+  return wearComparisons.map(([metric, group, key, label, unit]) => {
+    const a = r[group]?.[key],
+      signed = (v) => (v == null ? '—' : (v > 0 ? '+' : '') + v.toFixed(1));
+    return [
+      metric,
+      label,
+      a ? String(a.n) : '—',
+      a?.bias == null ? '—' : signed(a.bias) + ' ' + unit,
+      a?.mae == null ? '—' : a.mae.toFixed(1) + ' ' + unit,
+      a?.p90 == null ? '—' : a.p90.toFixed(1) + ' ' + unit,
+      fmt(a?.pearson, 2),
+      fmt(a?.spearman, 2),
+    ];
+  });
+}
+function wearPoints(rows, key, time = (row) => row.t) {
+  return (rows || [])
+    .filter((row) => row[key] != null)
+    .map((row) => [time(row), row[key]]);
+}
+// What each chart draws. `step` is the series' spacing in seconds: lines break across longer gaps.
+function wearableCharts(s) {
+  const mid = (row) => (row.startMs + row.endMs) / 2000,
+    minute = (row) => row.t + 30,
+    window5 = (row) => row.t + 150,
+    trailing5 = (row) => row.t - 150;
+  return [
+    {
+      title: 'Heart rate',
+      key: 'wearable',
+      unit: 'bpm',
+      digits: 1,
+      series: [
+        { name: 'Ring beats', color: wearColors.ring, step: 60, points: wearPoints(s.minutes, 'ringHr', minute) },
+        { name: 'Pod window rate', color: wearColors.pod, step: 60, points: wearPoints(s.pod, 'podHr', (row) => row.t - 15) },
+        { name: 'Pod beats', color: wearColors.podBeats, step: 60, points: wearPoints(s.minutes, 'podBeatHr', minute) },
+        { name: 'Watch', color: wearColors.watch, step: 60, dots: true, points: wearPoints(s.watch?.heartRate, 'watch', mid) },
+      ],
+    },
+    {
+      title: 'Heart-rate variability, 5-minute windows',
+      key: 'wearableHrv',
+      unit: 'ms',
+      digits: 0,
+      clip: 0.98,
+      series: [
+        { name: 'Ring RMSSD', color: wearColors.ring, step: 300, points: wearPoints(s.hrv, 'ringRmssd', window5) },
+        { name: 'Ring SDNN', color: wearColors.ringAlt, step: 300, points: wearPoints(s.hrv, 'ringSdnn', window5) },
+        { name: 'Pod beats RMSSD', color: wearColors.podBeats, step: 300, points: wearPoints(s.hrv, 'podRmssd', window5) },
+        { name: 'Pod index (not RMSSD)', color: wearColors.pod, step: 60, points: wearPoints(s.pod, 'podHrvIndex', trailing5) },
+        { name: 'Watch SDNN', color: wearColors.watch, step: 300, dots: true, points: wearPoints((s.watch?.hrvSdnn || []).filter((row) => row.scored !== false), 'watch', mid) },
+      ],
+    },
+    {
+      title: 'Movement per minute',
+      key: 'podScore',
+      lanes: true,
+      series: [
+        { name: 'Ring (mean amplitude deviation, g)', color: wearColors.ring, step: 60, digits: 4, points: wearPoints(s.minutes, 'ringActivity', minute) },
+        { name: 'Pod movement score', color: wearColors.pod, step: 60, digits: 0, points: wearPoints(s.minutes, 'podMovement', minute) },
+        { name: 'Watch (share of samples moving)', color: wearColors.watch, step: 60, digits: 3, points: wearPoints(s.minutes, 'watchMoving', minute) },
+      ],
+    },
+    {
+      title: 'Hand orientation',
+      key: 'wearable',
+      unit: '°',
+      digits: 0,
+      range: [-90, 90],
+      series: [
+        { name: 'Ring finger angle', color: wearColors.ring, step: 60, points: wearPoints(s.minutes, 'ringAngle', minute) },
+        { name: 'Watch arm angle', color: wearColors.watch, step: 60, points: wearPoints(s.minutes, 'watchAngle', minute) },
+      ],
+    },
+    {
+      title: 'Temperature',
+      key: 'wearable',
+      unit: '°C',
+      digits: 1,
+      series: [
+        { name: 'Ring skin', color: wearColors.ring, step: 60, points: wearPoints(s.minutes, 'ringTemp', minute) },
+        { name: 'Bed surface (pod)', color: wearColors.bed, step: 60, points: (s.bedTemp || []).map(([t, v]) => [t, v]) },
+      ],
+    },
+  ].filter((chart) => chart.series.some((series) => series.points.length));
+}
+function quantile(values, q) {
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
+  return sorted.length
+    ? sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]
+    : null;
+}
+// Runs of points no further apart than 1.5 steps; a gap in the data stays a gap in the line.
+function wearRuns(points, step) {
+  const runs = [];
+  let last = null;
+  for (const point of points) {
+    if (last == null || point[0] - last > step * 1.5) runs.push([]);
+    runs.at(-1).push(point);
+    last = point[0];
+  }
+  return runs;
+}
+function wearHover(chart, t, step = 60) {
+  return (
+    clock(t) +
+    chart.series
+      .map((series) => {
+        const hit = series.points.find(
+          ([at]) => Math.abs(at - (t + step / 2)) <= Math.max(series.step, step) / 2,
+        );
+        return (
+          ' · ' +
+          series.name +
+          ' ' +
+          (hit ? hit[1].toFixed(series.digits ?? chart.digits ?? 1) + (chart.unit ? ' ' + chart.unit : '') : 'no data')
+        );
+      })
+      .join('')
+  );
+}
+function wearableLimits(r) {
+  const notes = panel('Rules and limits', 'wearable'),
+    rules = r.rules || {},
+    list = n('ul');
+  for (const line of [
+    rules.nnBoundsMs && `Beat intervals outside ${rules.nnBoundsMs[0]}–${rules.nnBoundsMs[1]} ms, and those the device flagged, are left out on both devices.`,
+    rules.minRateCoverage != null && `A heart-rate window counts when valid intervals cover at least ${pct(rules.minRateCoverage)} of it; an HRV window at least ${pct(rules.minHrvCoverage)}.`,
+    ...(r.limitations || []),
+  ])
+    if (line) list.append(n('li', line));
+  notes.append(list);
+  return notes;
+}
+function renderWearableNight(host) {
+  const r = doc.taskReport,
+    s = doc.series,
+    c = r.coverage || {},
+    head = panel('One night, three devices', 'wearable'),
+    cards = n('div', null, 'scorecards'),
+    hr = r.heartRate || {},
+    one = (a, unit) =>
+      a ? `${a.bias > 0 ? '+' : ''}${a.bias.toFixed(1)} ${unit}` : '—',
+    sub = (a, unit) =>
+      a ? `MAE ${a.mae.toFixed(1)} ${unit} · n ${a.n}` : 'not enough shared data';
+  cards.append(
+    card('Ring beat coverage', c.ringBeats == null ? '—' : pct(c.ringBeats), 'of the shared night'),
+    card('Pod beat coverage', c.podBeats == null ? '—' : pct(c.podBeats), 'beats the pod kept'),
+    card('Pod window − ring', one(hr.podWindowVsRing, 'bpm'), sub(hr.podWindowVsRing, 'bpm')),
+    card('Pod beats − ring', one(hr.podBeatsVsRing, 'bpm'), sub(hr.podBeatsVsRing, 'bpm')),
+    card('Watch − ring', one(hr.watchVsRing, 'bpm'), sub(hr.watchVsRing, 'bpm')),
+    card('Pod beats RMSSD − ring', one(r.hrv?.podBeatsRmssdVsRing, 'ms'), sub(r.hrv?.podBeatsRmssdVsRing, 'ms'), 'wearableHrv'),
+  );
+  head.append(
+    cards,
+    n(
+      'p',
+      'Agreement between consumer devices on one night, not accuracy: none of them is an ECG. Reference only; nothing here feeds a stage model. Times are shown in this browser’s time zone.',
+      'notice',
+    ),
+  );
+  host.append(head);
+  const tablePanel = panel('Agreement', 'wearable'),
+    t = n('table');
+  t.setAttribute('aria-label', 'Agreement between devices');
+  table(t, ['Metric', 'Comparison', 'Pairs', 'Bias', 'Mean abs. error', '90th pct. error', 'Pearson r', 'Spearman ρ'], wearableRows(r));
+  const wrap = n('div', null, 'table-scroll');
+  wrap.append(t);
+  tablePanel.append(wrap);
+  for (const note of [r.hrv?.note, r.movement?.note]) if (note) tablePanel.append(n('p', note, 'footnote'));
+  host.append(tablePanel);
+  if (!s?.minutes?.length) {
+    host.append(empty('This run has no series.json, so there is nothing to draw.'), wearableLimits(r));
+    return;
+  }
+  const t0 = r.startS,
+    t1 = r.endS,
+    left = 48,
+    right = 24,
+    plot = 170,
+    width = left + Math.max(900, Math.round((t1 - t0) / 30)) + right,
+    x = (at) => left + ((at - t0) / (t1 - t0)) * (width - left - right),
+    stageStrip = (svg) => {
+      for (const [a, b, stage] of s.stages || []) {
+        const from = Math.max(a / 1000, t0),
+          to = Math.min(b / 1000, t1);
+        if (to <= from) continue;
+        const rect = svgEl('rect', {
+          x: x(from),
+          y: 2,
+          width: Math.max(x(to) - x(from), 1),
+          height: 6,
+          fill: colors[wearStages[stage]] || '#55574c',
+        });
+        rect.append(svgEl('title', {}, 'Watch ' + stage + ' · ' + clock(from) + '–' + clock(to)));
+        svg.append(rect);
+      }
+    },
+    hours = (svg, y) => {
+      for (let h = Math.ceil(t0 / 3600) * 3600; h <= t1; h += 3600)
+        svg.append(svgEl('text', { x: x(h), y, fill: '#96988b', 'font-size': 11, 'text-anchor': 'middle' }, clock(h)));
+    },
+    legend = (items) => {
+      const row = n('div', null, 'legend');
+      for (const [name, color] of items) {
+        const item = n('span', name),
+          dot = n('i');
+        dot.style.background = color;
+        item.prepend(dot);
+        row.append(item);
+      }
+      return row;
+    };
+  if (s.stages?.length)
+    head.append(
+      legend(stages.map((name, i) => ['Watch ' + name.toLowerCase(), colors[i]])),
+      n('p', 'The strip along the top of each chart is the Watch’s sleep stage, for context only.', 'footnote'),
+    );
+  for (const chart of wearableCharts(s)) {
+    const p = panel(chart.title, chart.key),
+      shown = chart.series.filter((series) => series.points.length),
+      scroll = n('div', null, 'timeline-scroll');
+    p.append(legend(shown.map((series) => [series.name, series.color])));
+    if (chart.lanes) {
+      const lane = 46,
+        svg = svgEl('svg', {
+          viewBox: `0 0 ${width} ${shown.length * lane + 34}`,
+          width,
+          height: shown.length * lane + 34,
+          class: 'task-chart',
+          role: 'img',
+          'aria-label': chart.title + ' for ' + shown.map((series) => series.name).join(', '),
+        });
+      stageStrip(svg);
+      shown.forEach((series, i) => {
+        // Each device has its own unit, so each lane is scaled to its own 99th percentile.
+        const top = quantile(series.points.map((point) => point[1]), 0.99) || 1,
+          base = 12 + (i + 1) * lane - 6;
+        svg.append(
+          svgEl('line', { x1: left, x2: width - right, y1: base, y2: base, stroke: '#25271f', 'stroke-width': 0.6 }),
+        );
+        for (const [at, value] of series.points) {
+          // A recorded zero keeps a hairline, so it reads as still and not as a missing minute.
+          const h = Math.max(Math.min(value / top, 1) * (lane - 12), 1);
+          svg.append(
+            svgEl('rect', {
+              x: x(at - 30),
+              y: base - h,
+              width: Math.max(x(at + 30) - x(at - 30), 1),
+              height: h,
+              fill: series.color,
+            }),
+          );
+        }
+      });
+      for (const row of s.minutes) {
+        const hit = svgEl('rect', { x: x(row.t), y: 10, width: Math.max(x(row.t + 60) - x(row.t), 1), height: shown.length * lane, fill: 'transparent' });
+        hit.append(svgEl('title', {}, wearHover({ ...chart, series: shown }, row.t)));
+        svg.append(hit);
+      }
+      hours(svg, shown.length * lane + 28);
+      scroll.append(svg);
+      p.append(scroll, n('p', 'Each lane is scaled to that device’s own 99th percentile; heights are not comparable between lanes. A hairline is a still minute; a blank one has no reading.', 'footnote'));
+      host.append(p);
+      continue;
+    }
+    const values = shown.flatMap((series) => series.points.map((point) => point[1])),
+      cap = chart.clip ? quantile(values, chart.clip) : null,
+      range = chart.range || extent(cap == null ? values : values.map((v) => Math.min(v, cap)), 2),
+      y = (v) => 12 + plot - ((Math.min(Math.max(v, range[0]), range[1]) - range[0]) / (range[1] - range[0])) * plot,
+      svg = svgEl('svg', {
+        viewBox: `0 0 ${width} ${plot + 40}`,
+        width,
+        height: plot + 40,
+        class: 'task-chart',
+        role: 'img',
+        'aria-label': chart.title + ' for ' + shown.map((series) => series.name).join(', '),
+      });
+    stageStrip(svg);
+    for (let k = 0; k <= 4; k++) {
+      const v = range[0] + ((range[1] - range[0]) * k) / 4;
+      svg.append(
+        svgEl('line', { x1: left, x2: width - right, y1: y(v), y2: y(v), stroke: '#25271f', 'stroke-width': 0.6 }),
+        svgEl('text', { x: left - 6, y: y(v) + 3, fill: '#96988b', 'font-size': 11, 'text-anchor': 'end' }, v.toFixed(chart.digits)),
+      );
+    }
+    hours(svg, plot + 30);
+    for (const series of shown) {
+      if (series.dots) {
+        for (const [at, value] of series.points)
+          svg.append(svgEl('circle', { cx: x(at).toFixed(1), cy: y(value).toFixed(1), r: 2.4, fill: series.color }));
+        continue;
+      }
+      for (const run of wearRuns(series.points, series.step)) {
+        if (run.length === 1)
+          svg.append(svgEl('circle', { cx: x(run[0][0]).toFixed(1), cy: y(run[0][1]).toFixed(1), r: 1.4, fill: series.color }));
+        else
+          svg.append(
+            svgEl('path', {
+              d: run.map(([at, value], i) => (i ? 'L' : 'M') + x(at).toFixed(1) + ' ' + y(value).toFixed(1)).join(' '),
+              fill: 'none',
+              stroke: series.color,
+              'stroke-width': 1.3,
+              'stroke-linejoin': 'round',
+            }),
+          );
+      }
+    }
+    for (const row of s.minutes) {
+      const hit = svgEl('rect', { x: x(row.t), y: 10, width: Math.max(x(row.t + 60) - x(row.t), 1), height: plot, fill: 'transparent' });
+      hit.append(svgEl('title', {}, wearHover({ ...chart, series: shown }, row.t)));
+      svg.append(hit);
+    }
+    scroll.append(svg);
+    p.append(scroll);
+    if (cap != null && values.some((v) => v > range[1]))
+      p.append(n('p', `Values above ${range[1].toFixed(chart.digits)} ${chart.unit} are drawn at the top edge; hover for the reading.`, 'footnote'));
+    host.append(p);
+  }
+  host.append(wearableLimits(r));
+}
 function renderTaskSwitch() {
   document.querySelectorAll('[data-task]').forEach((b) => {
     b.setAttribute('aria-pressed', String(b.dataset.task === task));
@@ -3385,7 +3752,9 @@ function taskEmpty() {
           ? 'No snore runs yet'
           : task === 'search'
             ? 'No model searches yet'
-            : 'No sleep runs yet',
+            : task === 'wearable'
+              ? 'No wearable nights yet'
+              : 'No sleep runs yet',
       'tasks',
     ),
     command = {
@@ -3395,6 +3764,8 @@ function taskEmpty() {
         'uv run --locked python scripts/piezo_bandwidth.py session --side left --out data/bandwidth/steps.json',
       search:
         'uv run --locked python scripts/search.py plan SPEC.json --out data/runs/search-NAME',
+      wearable:
+        'uv run --locked python scripts/wearable_compare.py data/wearable/NIGHT.json --snapshot data/biometrics.db --side left --timezone America/Los_Angeles --out data/runs/wearable-NIGHT',
       sleep: 'scripts/quickstart.sh',
     }[task];
   host.replaceChildren(p);

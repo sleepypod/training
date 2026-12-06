@@ -12,6 +12,7 @@ from threading import Thread
 from urllib.parse import urlsplit, parse_qs
 
 from fetch_pod import iso, millis
+import holdout
 
 
 def main():
@@ -26,13 +27,19 @@ def main():
         sessions = db.execute('select id,side,entered_bed_at,left_bed_at from sleep_records').fetchall()
         vitals = db.execute('select rowid,side,timestamp,heart_rate,hrv,breathing_rate from vitals').fetchall()
         movement = db.execute('select rowid,side,timestamp,total_movement from movement').fetchall()
-    # Shift invented dates to recent UTC midnights so --days works at any CI date.
-    offset = int(datetime.now(timezone.utc).timestamp() // 86400) * 86400000 - 7 * 86400000 - sessions[0][2] * 1000
+    # Move each invented night to its own recent UTC midnight so --days works at any CI date. A night's group is the
+    # day before its midnight, and locked holdout groups are skipped: training would drop them and leave too few nights.
+    today = int(datetime.now(timezone.utc).timestamp() // 86400)
+    days = [d for d in range(today - 10, today - 1) if not holdout.locked(datetime.fromtimestamp((d - 1) * 86400, timezone.utc).date().isoformat())]
+    first = sessions[0][2]
+    def moved(ms):
+        night = (ms // 1000 - first) // 86400
+        return iso(ms + (days[night] * 86400 - first - night * 86400) * 1000)
     datasets = {
-        'sleep-records': [dict(id=i, side=s, enteredBedAt=iso(a*1000+offset), leftBedAt=iso(b*1000+offset)) for i,s,a,b in sessions],
-        'vitals': [dict(id=i, side=s, timestamp=iso(t*1000+offset), heartRate=h, hrv=v, breathingRate=b) for i,s,t,h,v,b in vitals],
-        'movement': [dict(id=i, side=s, timestamp=iso(t*1000+offset), totalMovement=m) for i,s,t,m in movement],
-        'reference-stages': [dict(id=i, side='left', source='apple_watch', start=iso(a+offset), end=iso(b+offset), stage=s) for i,(a,b,s) in enumerate(parser.parse(args.inputs / 'export.zip')['stages'])],
+        'sleep-records': [dict(id=i, side=s, enteredBedAt=moved(a*1000), leftBedAt=moved(b*1000)) for i,s,a,b in sessions],
+        'vitals': [dict(id=i, side=s, timestamp=moved(t*1000), heartRate=h, hrv=v, breathingRate=b) for i,s,t,h,v,b in vitals],
+        'movement': [dict(id=i, side=s, timestamp=moved(t*1000), totalMovement=m) for i,s,t,m in movement],
+        'reference-stages': [dict(id=i, side='left', source='apple_watch', start=moved(a), end=moved(b), stage=s) for i,(a,b,s) in enumerate(parser.parse(args.inputs / 'export.zip')['stages'])],
     }
     overview = {'stageView': {'classifier': {'ruleset': json.loads(args.features.read_text())['ruleset']}, 'provenance': {'generation': 1}}, 'sensorCalibration': []}
     requests = []

@@ -24,7 +24,7 @@ const context = vm.createContext({
 });
 vm.runInContext(
   script +
-    ';globalThis.testAPI={metrics,sumCM,sharedEpochs,duration,isoWeek,weeklyNights,weeklySummary,tabs,runTask,movementRows,segments,snoreRiseRows,nightRuns,extent,taskOf,phoneTimeline,phoneOverlay,snoreLabelSummary,phoneWindowSummary,renderSnoreNight,lockedNight,folds,score,renderFolds,miniNights,jobRequest,jobParams,tailText,jobIndicator,jobElapsed,vitalsLabel,watchCell,archiveNights,archiveSummary,teacherCoverage,lineageCounts,pullAge,rawSource,nightNote,searchRows,searchSummary,comparisonText,searchMeta,renderSearch,setDoc:value=>{doc=value}}',
+    ';globalThis.testAPI={metrics,sumCM,sharedEpochs,duration,isoWeek,weeklyNights,weeklySummary,tabs,runTask,movementRows,segments,snoreRiseRows,nightRuns,extent,taskOf,phoneTimeline,phoneOverlay,snoreLabelSummary,phoneWindowSummary,renderSnoreNight,lockedNight,folds,score,renderFolds,miniNights,jobRequest,jobParams,tailText,jobIndicator,jobElapsed,vitalsLabel,watchCell,archiveNights,archiveSummary,teacherCoverage,lineageCounts,pullAge,rawSource,nightNote,searchRows,searchSummary,comparisonText,searchMeta,renderSearch,wearableRows,wearableCharts,wearRuns,wearHover,renderWearableNight,setDoc:value=>{doc=value}}',
   context,
 );
 const {
@@ -201,6 +201,7 @@ test('runs map to sleep, movement or snore tasks; unknown kinds stay sleep', () 
   assert.equal(runTask({ kind: 'snore-night' }), 'snore');
   assert.equal(runTask({ kind: 'mystery' }), 'sleep');
   assert.equal(runTask({ kind: 'search' }), 'search');
+  assert.equal(runTask({ kind: 'wearable-night' }), 'wearable');
   assert.equal(runTask(null), 'sleep');
   assert.deepEqual(plain(Object.values(taskOf)), [
     'sleep',
@@ -209,6 +210,7 @@ test('runs map to sleep, movement or snore tasks; unknown kinds stay sleep', () 
     'snore',
     'snore',
     'search',
+    'wearable',
   ]);
 });
 test('movement rows compare the pod score and classifier, including per-class rates', () => {
@@ -532,4 +534,60 @@ test('the search view renders development scores and holdout counts, never a fin
     assert.match(text, /Holdout reads so far, across every run: 3/);
     if (status === 'scored') assert.match(text, /\+0\.040 \[\+0\.010, \+0\.070\]/);
   }
+});
+
+const wearableReport = {
+  kind: 'wearable-night', night: '2026-12-05', side: 'left', startS: 0, endS: 1200,
+  device: { vendor: 'Oura', kind: 'ring' }, coverage: { hours: 0.33, ringBeats: 0.98, podBeats: 0.4 },
+  heartRate: { podWindowVsRing: { n: 12, bias: 0.12, mae: 1.74, p90: 3.2, pearson: 0.62, spearman: 0.6 }, podBeatsVsRing: null },
+  hrv: { podBeatsRmssdVsRing: { n: 4, bias: -3.04, mae: 5, p90: 9, pearson: null, spearman: 0.2 }, note: 'Not ECG.' },
+  movement: { podVsRing: { n: 20, spearman: 0.31 } },
+  rules: { nnBoundsMs: [300, 2000], minRateCoverage: 0.5, minHrvCoverage: 0.5 }, limitations: ['One night.'],
+};
+const wearableSeries = {
+  minutes: [
+    { t: 0, ringHr: 60, podBeatHr: 61, ringActivity: 0.005, podMovement: 3, watchMoving: null, ringAngle: 10, watchAngle: null, ringTemp: 35 },
+    { t: 60, ringHr: 61, podBeatHr: null, ringActivity: 0.05, podMovement: 80, watchMoving: null, ringAngle: 40, watchAngle: null, ringTemp: 35.1 },
+    { t: 300, ringHr: 59, podBeatHr: 60, ringActivity: null, podMovement: 0, watchMoving: null, ringAngle: null, watchAngle: null, ringTemp: null },
+  ],
+  pod: [{ t: 60, podHr: 62, podHrvIndex: 30, ringHr: 60, ringRmssd: 25 }],
+  hrv: [{ t: 0, ringRmssd: 25, ringSdnn: 40, podRmssd: 300, podSdnn: 60 }, { t: 300, ringRmssd: 27, ringSdnn: 41, podRmssd: null, podSdnn: null }],
+  watch: { heartRate: [{ startMs: 30000, endMs: 30000, watch: 60, ring: 60 }], hrvSdnn: [{ startMs: 0, endMs: 60000, watch: 99, ring: null, scored: false }], respiratoryRate: [] },
+  stages: [[0, 600000, 'deep']],
+  bedTemp: [[0, 27.1]],
+};
+test('wearable agreement rows show signed bias and dashes for comparisons without data', () => {
+  const rows = plain(context.testAPI.wearableRows(wearableReport));
+  assert.deepEqual(rows[0], ['Heart rate', 'Pod window − ring', '12', '+0.1 bpm', '1.7 bpm', '3.2 bpm', '0.62', '0.60']);
+  assert.deepEqual(rows[1].slice(2), ['—', '—', '—', '—', '—', '—']);
+  assert.deepEqual(rows[3].slice(2, 7), ['4', '-3.0 ms', '5.0 ms', '9.0 ms', '—']);
+  assert.deepEqual(rows[7].slice(2), ['20', '—', '—', '—', '—', '0.31']);
+});
+test('wearable charts keep gaps, drop empty series and never draw a missing reading as zero', () => {
+  const charts = context.testAPI.wearableCharts(wearableSeries);
+  assert.deepEqual(plain(charts.map((c) => c.title)), ['Heart rate', 'Heart-rate variability, 5-minute windows', 'Movement per minute', 'Hand orientation', 'Temperature']);
+  const pod = charts[0].series.find((s) => s.name === 'Pod beats');
+  assert.deepEqual(plain(pod.points), [[30, 61], [330, 60]]);
+  assert.deepEqual(plain(context.testAPI.wearRuns(pod.points, 60).map((run) => run.length)), [1, 1]);
+  assert.deepEqual(plain(context.testAPI.wearRuns([[0, 1], [60, 2], [120, 3], [400, 4]], 60).map((run) => run.length)), [3, 1]);
+  assert.equal(charts[2].series.find((s) => s.name.startsWith('Watch')).points.length, 0);
+  // A Watch SDNN sample that is not a 5-minute window is not drawn among 5-minute windows.
+  assert.equal(charts[1].series.find((s) => s.name === 'Watch SDNN').points.length, 0);
+  assert.match(context.testAPI.wearHover(charts[0], 60), /Ring beats 61\.0 bpm · .*Pod beats no data/);
+  assert.equal(context.testAPI.wearableCharts({ minutes: [], pod: [], hrv: [], watch: {}, stages: [] }).length, 0);
+});
+test('wearable night renders the agreement table, one panel per chart and its limits', () => {
+  context.testAPI.setDoc({ kind: 'wearable-night', taskReport: wearableReport, series: wearableSeries });
+  const host = element('div');
+  context.testAPI.renderWearableNight(host);
+  const allText = (e) => [e.textContent, ...(e.children || []).map(allText)].join(' ');
+  const text = allText(host);
+  for (const expected of [/One night, three devices/, /Pod window − ring/, /Heart-rate variability/, /Movement per minute/, /One night\./, /Watch deep/])
+    assert.match(text, expected);
+  assert.doesNotMatch(text, /undefined|NaN/);
+  context.testAPI.setDoc({ kind: 'wearable-night', taskReport: wearableReport, series: null });
+  const bare = element('div');
+  context.testAPI.renderWearableNight(bare);
+  assert.match(allText(bare), /no series\.json/);
+  assert.match(allText(bare), /One night\./);
 });
